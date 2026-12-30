@@ -50,9 +50,8 @@
   - [Overview](#overview)
   - [The environment](#the-environment)
     - [Network](#network)
-    - [Nodes](#nodes)
-    - [DNS node](#dns-node)
-    - [Main node](#main-node)
+    - [Node](#node)
+    - [DNS](#dns)
     - [Services](#services)
     - [Storage](#storage)
     - [How a request flows](#how-a-request-flows)
@@ -89,52 +88,42 @@ A single **private local network** sits behind the **ISP router**, which acts as
 gateway and `DHCP` server. Everything in the lab is on that network. **Nothing is exposed to
 the internet.**
 
-### Nodes
+### Node
 
-Two repurposed laptops run **Proxmox Virtual Environment**. They are **not a cluster**: each one
-is an **independent node** with a distinct role.
+A single repurposed laptop runs **Proxmox Virtual Environment** and hosts every service.
 
-| | DNS node | Main node |
-|-|----------|-----------|
-| **Laptop** | Samsung | Lenovo IdeaPad S145 |
-| **CPU** | — | `Intel i5-8265U` |
-| **Graphics** | — | `Intel UHD 620` |
-| **Memory** | `4 GB` | `12 GB` |
-| **System disk** | `240 GB` SanDisk | `250 GB` Kingston NVMe |
-| **Data disk** | — | `1 TB` Western Digital |
-| **Role** | DNS for the whole network | Every other service |
-| **Guests** | One Debian VM | One LXC container per service |
+| | Main node |
+|-|-----------|
+| **Laptop** | Lenovo IdeaPad S145 |
+| **CPU** | `Intel i5-8265U` |
+| **Graphics** | `Intel UHD 620` |
+| **Memory** | `12 GB` |
+| **System disk** | `250 GB` Kingston NVMe |
+| **Data disk** | `1 TB` Western Digital |
+| **Guests** | One LXC container per service |
 
-### DNS node
+Each container has **Docker** installed, so the pattern is **one container per service**, with
+the service itself running as a container inside it.
 
-The **Samsung** laptop is dedicated to **DNS** and runs nothing else. Inside it, a **Debian**
-virtual machine hosts **[AdGuard Home](https://adguard.com/adguard-home/overview.html)** in a
-**Docker** container. AdGuard Home is the DNS server for the whole network: it resolves every
-query, applies **four blocklists**, and holds the **DNS rewrites** that point local names to
-the **reverse proxy**.
+### DNS
 
-The layering is worth reading literally in the diagram: a **physical laptop**, running a
-**hypervisor**, running a **virtual machine**, running **Docker**, running **one service**. The only
-reason this node exists separately is so that **DNS does not depend on the machine that
-hosts everything else**.
-
-### Main node
-
-The **Lenovo IdeaPad S145** hosts every service other than DNS, inside **LXC containers**. Each
-container has **Docker** installed, so the pattern is **one container per service**, with the
-service itself running as a container inside it.
+**[AdGuard Home](https://adguard.com/adguard-home/overview.html)** is the DNS server for the
+whole network: it resolves the queries, applies **five blocklists**, and holds the **DNS
+rewrites** that point local names to the **reverse proxy**. It runs in its own container, like
+every other service, and **starts before the others**.
 
 ### Services
 
 | Service | Role | Notes |
 |---------|------|-------|
+| **[AdGuard Home](https://adguard.com/adguard-home/overview.html)** | Network DNS server | Its **DNS rewrites** point local names to **Nginx Proxy Manager**. |
 | **[Nginx Proxy Manager](https://nginxproxymanager.com/)** | Network reverse proxy | **Entry point** for the other services. The DNS rewrites in **AdGuard Home** point here. |
 | **[Uptime Kuma](https://uptime.kuma.pet/)** | Service availability monitoring | Watches the other services. |
 | **[Kavita](https://www.kavitareader.com/)** | Digital book library | Exposes an `OPDS` catalog, so external readers can browse the library. |
-| **[Jellyfin](https://jellyfin.org/)** | Media server | Streams the library over the network. The `UHD 620` graphics can provide **Intel Quick Sync** for hardware transcoding once the device is passed into the container. |
+| **[Jellyfin](https://jellyfin.org/)** | Media server | **Planned**: the container exists, the service is not installed yet. The `UHD 620` graphics can provide **Intel Quick Sync** for hardware transcoding once the device is passed into the container. |
 
 Every container carries **Terraform tags** that describe what it is: `docker` on all of them,
-plus `proxy`, `monitoring` or `media` depending on the service. Those tags are not
+plus `dns`, `proxy`, `monitoring` or `media` depending on the service. Those tags are not
 decoration, they are **the mechanism that connects the two automation tools**. See
 [Infrastructure as code](#infrastructure-as-code) below.
 
@@ -223,6 +212,9 @@ The services are always reachable by address, so this affects **convenience**, n
 availability. Fixing it properly requires a router the lab controls, which is why **network
 control** sits on the list below.
 
+**DNS depends on the only node.** AdGuard Home runs on the same laptop as everything else, so
+the whole network loses name resolution whenever that laptop is down.
+
 **High availability is out of reach with one node.** Replication and failover need more than
 one machine, and most of the services here keep local state that does not survive being
 written by two instances at once. Kubernetes in this lab is about **declarative operation**,
@@ -237,8 +229,9 @@ above and into the diagram.
 
 - [ ] **Backups**: scheduled backups of the containers and of `/mnt/storage`. Nothing is backed
   up today, so a disk failure would take the whole environment with it.
-- [ ] **DNS redundancy**: a second **AdGuard Home** instance, kept in sync with the first, so
-  name resolution survives the DNS node going down.
+- [ ] **DNS redundancy**: a second **AdGuard Home** instance on another machine, kept in sync
+  with the first, so name resolution survives the main node going down.
+- [ ] **Jellyfin**: install the media server in the container that is already provisioned for it.
 - [ ] **Kubernetes**: run a single-node **K3s** cluster in its own container, as a place to
   learn and experiment without affecting the services above.
 - [ ] **Migrate a service to Kubernetes**: move one of the existing services onto the cluster
